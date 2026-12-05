@@ -1,0 +1,85 @@
+# Spotify 去广告 + 会员解锁（新核心 eevee，2026-11-30，Luzika0/shadow-block-ads）
+#
+# 仅 Stash 可用。mihomo / Clash Verge / Clash for Windows 不支持响应脚本与 MITM，
+# 这份文件在它们上面不生效 —— 这是 Clash 内核的限制，不是文件问题。
+#
+# 用法：Stash → 配置 → 覆写 → 新建远程覆写，粘贴本文件 raw 链接；
+# 或把下面 http 段合并进你自己的配置。
+# 前置条件：先在 Stash 里安装并信任 CA 证书（设置 → 证书管理），否则 MITM 不生效。
+# 重要：先禁用原来那条 app2smile 的 Spotify 模块，两套不要同时开。
+# 脚本由本仓库自动同步：作者更新后每天自动拉取，Stash 里点一下更新即同步。
+
+http:
+  mitm:
+    - spclient.wg.spotify.com
+    - '*.spclient.spotify.com'
+  url-rewrite:
+    - ^https:\/\/(spclient\.wg|.*-spclient)\.spotify\.com\/pendragon - reject-dict
+    - ^https:\/\/(?:spclient\.wg|[\w-]+-spclient)\.spotify\.com\/(?:ads\/|ad-logic\/|[^?#]*\/ad-on-app-open|premium-marketing\/upsellOffer) - reject
+  header-rewrite:
+    # 去 if-none-match 头，防止 Spotify 回 304 缓存配置（解锁脚本拿不到 body 就白跑）
+    - ^https:\/\/spclient\.wg\.spotify\.com\/user-customization-service\/v1\/customize request-del if-none-match
+  script:
+    # gabo 广告上报
+    - match: ^https:\/\/(.*-spclient\.spotify\.com|spclient\.wg\.spotify\.com)\/gabo-receiver-service
+      name: spotify-gabo
+      type: request
+      timeout: 10
+    # 搜索页 / 首页 / 滚动流广告
+    - match: ^https:\/\/(spclient\.wg\.spotify\.com|.*-spclient\.spotify\.com)\/browsita\/v.\/browse
+      name: spotify-search-ads
+      type: response
+      require-body: true
+      binary-mode: true
+      timeout: 10
+      max-size: 1048576
+    - match: ^https:\/\/(spclient\.wg\.spotify\.com|.*-spclient\.spotify\.com)\/casita\/v.\/home\/
+      name: spotify-home-ads
+      type: response
+      require-body: true
+      binary-mode: true
+      timeout: 10
+      max-size: 1048576
+    - match: ^https:\/\/(spclient\.wg\.spotify\.com|.*-spclient\.spotify\.com)\/scrollsita\/v.\/scroll\/spotify
+      name: spotify-scroll-ads
+      type: response
+      require-body: true
+      binary-mode: true
+      timeout: 10
+      max-size: 1048576
+    # 核心解锁：bootstrap / customize 走新核心 eevee（2026-11-30）
+    - match: ^https:\/\/(spclient\.wg\.spotify\.com|.*-spclient\.spotify\.com)\/(bootstrap\/v1\/bootstrap|user-customization-service\/v1\/customize)
+      name: spotify-proto-eevee
+      type: response
+      require-body: true
+      binary-mode: true
+      timeout: 10
+      max-size: 1048576
+    # 新版 App（9.1.98+）的配置接口仍走 ev3（和 eevee 不是同一个接口，不冲突）
+    - match: ^https:\/\/(?:spclient\.wg|[\w-]+-spclient)\.spotify\.com\/(?:remote-config-resolver\/v\d+\/configuration|nebula\/v\d+\/configuration\/attributes)
+      name: spotify-proto-ev3
+      type: response
+      require-body: true
+      binary-mode: true
+      timeout: 10
+      max-size: 1048576
+
+script-providers:
+  spotify-gabo:
+    url: https://raw.githubusercontent.com/HePazz/proxy-modules/main/Spotify/spot-gabo.js
+    interval: 86400
+  spotify-search-ads:
+    url: https://raw.githubusercontent.com/HePazz/proxy-modules/main/Spotify/spot-NoSearchAd.js
+    interval: 86400
+  spotify-home-ads:
+    url: https://raw.githubusercontent.com/HePazz/proxy-modules/main/Spotify/spot-NoHomeAd.js
+    interval: 86400
+  spotify-scroll-ads:
+    url: https://raw.githubusercontent.com/HePazz/proxy-modules/main/Spotify/spot-NoScrollAd.js
+    interval: 86400
+  spotify-proto-eevee:
+    url: https://raw.githubusercontent.com/HePazz/proxy-modules/main/Spotify/spot-proto-eevee.js
+    interval: 86400
+  spotify-proto-ev3:
+    url: https://raw.githubusercontent.com/HePazz/proxy-modules/main/Spotify/spot-proto-ev3.js
+    interval: 86400
