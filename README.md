@@ -18,7 +18,7 @@
 
 **两个专用远程链接（客户端里点更新即同步）：**
 
-- **Clash（Stash）**：`https://raw.githubusercontent.com/HePazz/proxy-modules/main/clash/spotify.yaml`
+- **Clash（Stash）**：`https://raw.githubusercontent.com/HePazz/proxy-modules/main/clash/spotify.stoverride`
 - **QX**：`https://raw.githubusercontent.com/HePazz/proxy-modules/main/quantumultx/spotify.conf`
 
 小火箭直接用作者的 `Panha.sgmodule`：`https://raw.githubusercontent.com/Luzika0/shadow-block-ads/main/Panha.sgmodule`
