@@ -47,7 +47,7 @@ const MAX_CACHE_SIZE = 600;
     } else if (url.includes("/tis/service/v2/getBuySourceByIds")) {
       patchBuySourceByIds(obj);
     } else if (url.includes("/tis/service/v2/downloadinfo/query")) {
-      patchDownloadQuery(obj, $request.body || "");
+      patchDownloadQuery(obj, url, $request.body || "");
     } else {
       patchResourceListAndCache(obj);
     }
@@ -180,10 +180,14 @@ function patchResourceListAndCache(obj) {
 /**
  * 5. 拦截 downloadinfo/query 和 downloadinfo/queryfree，回填直链并放行
  */
-function patchDownloadQuery(obj, reqBody) {
+function patchDownloadQuery(obj, reqUrl, reqBody) {
   let hid = "";
-  if (reqBody) {
-    const formMatch = reqBody.match(/(?:^|&)hitopid=([^&]+)/i);
+  const urlMatch = (reqUrl || "").match(/[?&](?:hitopid|hitopId)=([^&]+)/i);
+  if (urlMatch) {
+    hid = decodeURIComponent(urlMatch[1]);
+  }
+  if (!hid && reqBody) {
+    const formMatch = reqBody.match(/(?:^|&)(?:hitopid|hitopId)=([^&]+)/i);
     if (formMatch) {
       hid = decodeURIComponent(formMatch[1]);
     } else {
