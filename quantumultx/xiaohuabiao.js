@@ -1,7 +1,7 @@
 /*************************************
 
 #!name=小华表
-#!desc=华为运动健康表盘市场重写规则（会员状态 + 付费表盘解锁 + 下载直链回填）
+#!desc=华为运动健康表盘市场重写规则（会员状态 + 付费表盘解锁 + 试戴密钥换取直链）
 
 [rewrite_local]
 ^https:\/\/api-drcn\.theme\.dbankcloud\.cn\/servicesupport\/theme\/ttdservice\/service\/v1\/subscription\/queryall url script-response-body https://raw.githubusercontent.com/HePazz/proxy-modules/main/quantumultx/xiaohuabiao.js
@@ -19,8 +19,8 @@ hostname = %APPEND% api-drcn.theme.dbankcloud.cn
  * 小华表 - 华为运动健康表盘市场 Quantumult X 单文件二合一重写脚本
  */
 
-const CACHE_KEY = "hw_watchface_url_map_v1";
-const MAX_CACHE_SIZE = 600;
+const CACHE_KEY = "hw_watchface_meta_v2";
+const MAX_CACHE_SIZE = 500;
 
 (function () {
   if (typeof $response === "undefined" || !$response.body) {
@@ -42,17 +42,19 @@ const MAX_CACHE_SIZE = 600;
   try {
     if (url.includes("/subscription/queryall")) {
       patchSubscription(obj);
+      $done({ body: JSON.stringify(obj) });
     } else if (url.includes("/service/v1/getUserinfo.do")) {
       patchUserInfo(obj);
+      $done({ body: JSON.stringify(obj) });
     } else if (url.includes("/tis/service/v2/getBuySourceByIds")) {
       patchBuySourceByIds(obj);
+      $done({ body: JSON.stringify(obj) });
     } else if (url.includes("/tis/service/v2/downloadinfo/query")) {
-      patchDownloadQuery(obj, url, $request.body || "");
+      handleDownloadQuery(obj, url, $request.headers || {}, $request.body || "");
     } else {
       patchResourceListAndCache(obj);
+      $done({ body: JSON.stringify(obj) });
     }
-
-    $done({ body: JSON.stringify(obj) });
   } catch (e) {
     $done({});
   }
@@ -127,11 +129,11 @@ function patchBuySourceByIds(obj) {
 }
 
 /**
- * 4. 递归遍历表盘列表/详情 JSON，提取 .hwt 直链存入缓存并解锁付费状态
+ * 4. 递归遍历表盘列表/详情 JSON，提取直链及元数据存入缓存并解锁付费状态
  */
 function patchResourceListAndCache(obj) {
   const fileHost = typeof obj.fileHost === "string" ? obj.fileHost : "";
-  const urlMap = loadUrlCache();
+  const metaMap = loadMetaCache();
   let cacheChanged = false;
 
   function walk(node) {
@@ -147,8 +149,15 @@ function patchResourceListAndCache(obj) {
     const hid = node.hitopId || node.hitopid;
     if (hid) {
       const dlUrl = extractDownloadUrl(node, fileHost);
-      if (dlUrl) {
-        urlMap[String(hid)] = dlUrl;
+      const pid = node.productId || "";
+      const ver = node.version || "";
+      if (dlUrl || pid || ver) {
+        const old = metaMap[String(hid)] || {};
+        metaMap[String(hid)] = {
+          url: dlUrl || old.url || "",
+          productId: pid || old.productId || "",
+          version: ver || old.version || ""
+        };
         cacheChanged = true;
       }
 
@@ -173,47 +182,157 @@ function patchResourceListAndCache(obj) {
   walk(obj);
 
   if (cacheChanged) {
-    saveUrlCache(urlMap);
+    saveMetaCache(metaMap);
   }
 }
 
 /**
- * 5. 拦截 downloadinfo/query 和 downloadinfo/queryfree，回填直链并放行
+ * 5. 拦截 downloadinfo/query 和 downloadinfo/queryfree
+ *    若原响应未返回 downUrl 且请求带有 licenseReq，自动转发至 experience/apply 换取真实 DRM 密钥与签名直链
  */
-function patchDownloadQuery(obj, reqUrl, reqBody) {
-  let hid = "";
-  const urlMatch = (reqUrl || "").match(/[?&](?:hitopid|hitopId)=([^&]+)/i);
-  if (urlMatch) {
-    hid = decodeURIComponent(urlMatch[1]);
+function handleDownloadQuery(obj, reqUrl, reqHeaders, reqBody) {
+  // 若服务端已正常返回有效下载链接（如免费表盘或已购表盘），直接补齐会员状态后放行
+  if (String(obj.resultcode) === "0" && obj.downUrl) {
+    obj.isOrdered = "0";
+    obj.subscriptionStatus = 1;
+    obj.memberStatus = "1";
+    $done({ body: JSON.stringify(obj) });
+    return;
   }
-  if (!hid && reqBody) {
-    const formMatch = reqBody.match(/(?:^|&)(?:hitopid|hitopId)=([^&]+)/i);
-    if (formMatch) {
-      hid = decodeURIComponent(formMatch[1]);
-    } else {
+
+  const params = extractQueryParams(reqUrl, reqBody);
+  const hid = params.hitopid || "";
+  const licenseReq = params.licenseReq || "";
+  const metaMap = loadMetaCache();
+  const meta = (hid && metaMap[hid]) || {};
+
+  // 无 licenseReq 或缺少 $task 时，回退静态缓存
+  if (!licenseReq || typeof $task === "undefined") {
+    finishFallback(obj, meta.url || "");
+    return;
+  }
+
+  const xSign = getHeaderCI(reqHeaders, "x-sign") || "";
+  const userId = params.userId || (xSign.includes("@") ? xSign.split("@")[1] : "");
+  const productId = (params.productId && params.productId !== "undefined") ? params.productId : (meta.productId || "");
+  const ver = meta.version || "2.1.2";
+  const versionCode = getHeaderCI(reqHeaders, "versionCode") || "201038310";
+
+  const formParts = [
+    "emuiVersion=",
+    "hitopid=" + encodeURIComponent(hid),
+    "isFontGzip=",
+    "isZip=0",
+    "licenseReq=" + encodeURIComponent(licenseReq),
+    "productId=" + encodeURIComponent(productId),
+    "type=1",
+    "userId=" + encodeURIComponent(userId),
+    "ver=" + encodeURIComponent(ver),
+    "versionCode=" + encodeURIComponent(versionCode)
+  ];
+
+  const fwdHeaders = {};
+  const copyKeys = [
+    "authtype", "x-appid", "x-appBrand", "x-brandChannel", "x-accountBrand",
+    "User-Agent", "usertoken", "x-devicemodel", "devicetype", "versionCode",
+    "cipherVersion", "x-clienttraceid", "x-sign", "Accept-Language", "x-hc", "emuiVersion"
+  ];
+  for (let i = 0; i < copyKeys.length; i++) {
+    const v = getHeaderCI(reqHeaders, copyKeys[i]);
+    if (v) fwdHeaders[copyKeys[i]] = v;
+  }
+  fwdHeaders["Content-Type"] = "application/x-www-form-urlencoded; charset=utf-8";
+  if (!fwdHeaders["cipherVersion"]) fwdHeaders["cipherVersion"] = "2";
+
+  $task.fetch({
+    url: "https://api-drcn.theme.dbankcloud.cn/servicesupport/theme/tis/service/v2/experience/apply",
+    method: "POST",
+    headers: fwdHeaders,
+    body: formParts.join("&")
+  }).then(
+    function (resp) {
       try {
-        const reqJson = JSON.parse(reqBody);
-        hid = String(reqJson.hitopid || reqJson.hitopId || "");
+        const exp = JSON.parse(resp.body || "{}");
+        if (String(exp.resultcode) === "0" && exp.downUrl) {
+          const patched = {
+            resultcode: "0",
+            resultinfo: "success",
+            isOrdered: "0",
+            subscriptionStatus: 1,
+            memberStatus: "1",
+            downUrl: exp.downUrl,
+            licenseResp: exp.licenseResp || "",
+            hashCode: exp.hashCode || "",
+            cipherVersion: exp.cipherVersion || "2"
+          };
+          $done({ body: JSON.stringify(patched) });
+          return;
+        }
       } catch (_) {}
+      finishFallback(obj, meta.url || "");
+    },
+    function () {
+      finishFallback(obj, meta.url || "");
     }
-  }
+  );
+}
 
-  const urlMap = loadUrlCache();
-  const cachedUrl = hid ? urlMap[hid] : "";
-
+function finishFallback(obj, fallbackUrl) {
   obj.resultcode = "0";
   obj.resultinfo = "success";
-  // 前端 DialDetail.querySingleDialHasBuy 判定 e.isOrdered === "0" 为已购买
   obj.isOrdered = "0";
   obj.subscriptionStatus = 1;
   obj.memberStatus = "1";
-
-  if (!obj.downUrl && cachedUrl) {
-    obj.downUrl = cachedUrl;
+  if (!obj.downUrl && fallbackUrl) {
+    obj.downUrl = fallbackUrl;
   }
   if (!("licenseReq" in obj)) {
     obj.licenseReq = "";
   }
+  $done({ body: JSON.stringify(obj) });
+}
+
+function extractQueryParams(reqUrl, reqBody) {
+  const res = {};
+  const qIdx = (reqUrl || "").indexOf("?");
+  if (qIdx !== -1) {
+    parseFormInto(reqUrl.slice(qIdx + 1), res);
+  }
+  if (reqBody) {
+    if (reqBody.trim().startsWith("{")) {
+      try {
+        const j = JSON.parse(reqBody);
+        for (const k of Object.keys(j)) {
+          if (res[k] === undefined) res[k] = String(j[k]);
+        }
+      } catch (_) {}
+    } else {
+      parseFormInto(reqBody, res);
+    }
+  }
+  if (!res.hitopid && res.hitopId) res.hitopid = res.hitopId;
+  return res;
+}
+
+function parseFormInto(qs, out) {
+  const pairs = qs.split("&");
+  for (let i = 0; i < pairs.length; i++) {
+    const eq = pairs[i].indexOf("=");
+    if (eq > 0) {
+      const k = decodeURIComponent(pairs[i].slice(0, eq));
+      const v = decodeURIComponent(pairs[i].slice(eq + 1).replace(/\+/g, " "));
+      out[k] = v;
+    }
+  }
+}
+
+function getHeaderCI(headers, name) {
+  const lower = name.toLowerCase();
+  const keys = Object.keys(headers || {});
+  for (let i = 0; i < keys.length; i++) {
+    if (keys[i].toLowerCase() === lower) return headers[keys[i]];
+  }
+  return "";
 }
 
 function extractDownloadUrl(item, fileHost) {
@@ -236,7 +355,7 @@ function extractDownloadUrl(item, fileHost) {
   return "";
 }
 
-function loadUrlCache() {
+function loadMetaCache() {
   try {
     const raw = $prefs.valueForKey(CACHE_KEY);
     if (raw) {
@@ -247,7 +366,7 @@ function loadUrlCache() {
   return {};
 }
 
-function saveUrlCache(map) {
+function saveMetaCache(map) {
   try {
     const keys = Object.keys(map);
     if (keys.length > MAX_CACHE_SIZE) {
