@@ -1,7 +1,7 @@
 /*************************************
 
-#!name=小华表
-#!desc=华为运动健康表盘市场重写规则（会员状态 + 付费表盘解锁 + 试戴密钥换取直链）
+#!name=小华表(试戴签名对齐测试版)
+#!desc=华为运动健康表盘市场重写规则（会员状态 + 试戴密钥换链 + getresourcesign 签名对齐）
 
 [rewrite_local]
 ^https:\/\/api-drcn\.theme\.dbankcloud\.cn\/servicesupport\/theme\/ttdservice\/service\/v1\/subscription\/queryall url script-response-body https://raw.githubusercontent.com/HePazz/proxy-modules/main/quantumultx/xiaohuabiao.js
@@ -9,31 +9,43 @@
 ^https:\/\/api-drcn\.theme\.dbankcloud\.cn\/servicesupport\/theme\/(v2\/getThemeList\.do|v2\/getRankingResourceList\.do|v2\/getDetailResourceInfo\.do|getDownList\.do|v1\/getTrialList\.do|getCollectSourceList\.do|getResourceByCode\.do|v2\/buyhistory\.do|tis\/service\/v2\/(section\/get|buyhistory\/query)|tis\/service\/resourceinfo\/code\/get|v1\/service\/searchResource) url script-response-body https://raw.githubusercontent.com/HePazz/proxy-modules/main/quantumultx/xiaohuabiao.js
 ^https:\/\/api-drcn\.theme\.dbankcloud\.cn\/servicesupport\/theme\/tis\/service\/v2\/getBuySourceByIds url script-response-body https://raw.githubusercontent.com/HePazz/proxy-modules/main/quantumultx/xiaohuabiao.js
 ^https:\/\/api-drcn\.theme\.dbankcloud\.cn\/servicesupport\/theme\/tis\/service\/v2\/downloadinfo\/(query|queryfree) url script-response-body https://raw.githubusercontent.com/HePazz/proxy-modules/main/quantumultx/xiaohuabiao.js
+^https:\/\/api-drcn\.theme\.dbankcloud\.cn\/servicesupport\/theme\/v2\/service\/resource\/getresourcesign url script-request-body https://raw.githubusercontent.com/HePazz/proxy-modules/main/quantumultx/xiaohuabiao.js
 
 [mitm]
 hostname = %APPEND% api-drcn.theme.dbankcloud.cn
 
 *************************************/
 
-/**
- * 小华表 - 华为运动健康表盘市场 Quantumult X 单文件二合一重写脚本
- */
-
 const CACHE_KEY = "hw_watchface_meta_v2";
 const MAX_CACHE_SIZE = 500;
 
 (function () {
-  if (typeof $response === "undefined" || !$response.body) {
+  const url = ($request && $request.url) || "";
+
+  // 请求阶段：对齐 getresourcesign 的 operateType 为 "1"，匹配 experience/apply 试戴包体
+  if (typeof $response === "undefined") {
+    if (url.includes("/v2/service/resource/getresourcesign") && $request.body) {
+      try {
+        const reqObj = JSON.parse($request.body);
+        if (String(reqObj.operateType) === "0") {
+          reqObj.operateType = "1";
+          $done({ body: JSON.stringify(reqObj) });
+          return;
+        }
+      } catch (_) {}
+    }
     $done({});
     return;
   }
 
-  const url = $request.url || "";
-  const bodyStr = $response.body;
-  let obj;
+  if (!$response.body) {
+    $done({});
+    return;
+  }
 
+  let obj;
   try {
-    obj = JSON.parse(bodyStr);
+    obj = JSON.parse($response.body);
   } catch (e) {
     $done({});
     return;
@@ -60,9 +72,6 @@ const MAX_CACHE_SIZE = 500;
   }
 })();
 
-/**
- * 1. 修改会员订阅状态为有效 VIP (ACTIVE_VIP = "1")
- */
 function patchSubscription(obj) {
   obj.resultcode = "00000";
   obj.resultinfo = "success.";
@@ -102,9 +111,6 @@ function patchSubscription(obj) {
   }
 }
 
-/**
- * 2. 修改本人信息中的会员标记
- */
 function patchUserInfo(obj) {
   const profile = obj && obj.user && obj.user.profile;
   if (profile && String(profile.isMySelf) === "1" && profile.themeUgcUserInfoResp) {
@@ -113,9 +119,6 @@ function patchUserInfo(obj) {
   }
 }
 
-/**
- * 3. 修改批量校验接口 getBuySourceByIds 的购买状态
- */
 function patchBuySourceByIds(obj) {
   if (Array.isArray(obj.body)) {
     for (let i = 0; i < obj.body.length; i++) {
@@ -128,9 +131,6 @@ function patchBuySourceByIds(obj) {
   }
 }
 
-/**
- * 4. 递归遍历表盘列表/详情 JSON，提取直链及元数据存入缓存并解锁付费状态
- */
 function patchResourceListAndCache(obj) {
   const fileHost = typeof obj.fileHost === "string" ? obj.fileHost : "";
   const metaMap = loadMetaCache();
@@ -186,12 +186,7 @@ function patchResourceListAndCache(obj) {
   }
 }
 
-/**
- * 5. 拦截 downloadinfo/query 和 downloadinfo/queryfree
- *    若原响应未返回 downUrl 且请求带有 licenseReq，自动转发至 experience/apply 换取真实 DRM 密钥与签名直链
- */
 function handleDownloadQuery(obj, reqUrl, reqHeaders, reqBody) {
-  // 若服务端已正常返回有效下载链接（如免费表盘或已购表盘），直接补齐会员状态后放行
   if (String(obj.resultcode) === "0" && obj.downUrl) {
     obj.isOrdered = "0";
     obj.subscriptionStatus = 1;
@@ -206,7 +201,6 @@ function handleDownloadQuery(obj, reqUrl, reqHeaders, reqBody) {
   const metaMap = loadMetaCache();
   const meta = (hid && metaMap[hid]) || {};
 
-  // 无 licenseReq 或缺少 $task 时，回退静态缓存
   if (!licenseReq || typeof $task === "undefined") {
     finishFallback(obj, meta.url || "");
     return;
