@@ -4,10 +4,16 @@ author: 'HePazz'
 homepage: 'https://github.com/HePazz/proxy-modules'
 category: '去广告'
 date: '2026-12-24'
-version: '1.0.1'
+version: '1.0.2'
 
 rules:
   - 'DOMAIN,push.apple.com,Proxy'
+  - 'DOMAIN,apiv4-iyes.youku.com,REJECT'
+  - 'DOMAIN,adx-core.youku.com,REJECT'
+  - 'DOMAIN,amdc.m.youku.com,REJECT'
+  - 'DOMAIN,cfgc.zztfly.com,REJECT'
+  - 'DOMAIN,cfgc.flysleep.cn,REJECT'
+  - 'DOMAIN,ad.mcloud.139.com,REJECT'
 
 http:
   mitm:
@@ -45,6 +51,7 @@ http:
     - 'bizapi.alipan.com'
     - 'c.tieba.baidu.com'
     - 'cards.iqiyi.com'
+    - 'client.app.coc.10086.cn'
     - 'conf-m-ssl.xunlei.com'
     - 'conf.diditaxi.com.cn'
     - 'cupid.51jobapp.com'
@@ -105,7 +112,16 @@ http:
       timeout: 10
       engine: auto
 
+    - name: cmcc-startinit
+      match: '^https://client\.app\.coc\.10086\.cn/biz-orange/DN/init/startInit(?:\?|$)'
+      type: response
+      require-body: true
+      timeout: 10
+      engine: auto
 script-providers:
+  cmcc-startinit:
+    url: 'https://raw.githubusercontent.com/TomCatXue/MyCookieCenter/main/scripts/cmcc/remove_ads.js'
+    interval: 86400
   hepa-ad-increment:
     url: 'https://raw.githubusercontent.com/HePazz/proxy-modules/main/clash/HePa-AdIncrement.js'
     interval: 86400
