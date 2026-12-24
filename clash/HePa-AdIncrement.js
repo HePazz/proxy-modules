@@ -28,7 +28,8 @@ function matchRule(rule, url, parsed, method) {
   if (m.hosts && m.hosts.length && m.hosts.indexOf(parsed.host) < 0) return false;
   if (m.schemes && m.schemes.length && m.schemes.indexOf(parsed.scheme) < 0) return false;
   if (m.methods && m.methods.length && method && m.methods.indexOf(method.toUpperCase()) < 0) return false;
-  if (m.path && m.path.exact && parsed.path !== m.path.exact) return false;
+  if (m.path && m.path.exact && parsed.path.replace(/\/+$/, "") !== m.path.exact.replace(/\/+$/, "")) return false;
+  if (m.path && m.path.prefix && parsed.path.indexOf(m.path.prefix) !== 0) return false;
   if (m.urlWildcard && !wildcardToRegExp(m.urlWildcard).test(url)) return false;
   if (m.urlRegex && m.urlRegex.pattern) {
     try { if (!new RegExp(m.urlRegex.pattern, m.urlRegex.flags || "").test(url)) return false; }
